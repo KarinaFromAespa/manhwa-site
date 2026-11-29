@@ -55,7 +55,7 @@ class Catalog
     /** Genre names that denote adult/mature content. Adult titles
      *  have their own 18+ section now, so these are never offered
      *  as filter options. Matched case-insensitively. */
-    private const ADULT_GENRES = ['adult', 'mature', 'smut', 'uncensored', 'hentai', 'bl', 'bdsm', 'boys love'];
+    private const ADULT_GENRES = ['adult', 'mature', 'smut', 'uncensored', 'hentai', 'bl', 'bdsm', 'boys love', 'yaoi'];
 
     /** Genres present in the catalog, with title counts, most
      *  used first. Used for the genre filter on the browse page.
