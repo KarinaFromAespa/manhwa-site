@@ -105,7 +105,22 @@
   "the-return-of-the-namgung-clan-s-granddaughter": "return-of-the-namgung-clan-s-granddaughter",
   "someone-stop-her-uncensored": "someone-stop-her",
   "ultimate-shut-in": "absolute-person-in-every-corner",
-  "there-are-no-bad-warriorsin-this-world": "there-are-no-bad-heroes-in-this-world"
+  "there-are-no-bad-warriorsin-this-world": "there-are-no-bad-heroes-in-this-world",
+  "an-insincere-idol-s-blank-slate": "a-blank-slate-regression-for-the-idol-that-lost-his-original-mindset",
+  "all-i-want-is-my-dream-home": "my-dream-is-to-get-my-own-house",
+  "by-changing-one-word-in-my-skills-i-broke-everything": "i-turn-skills-into-broken-ones-with-a-single-word",
+  "contract-killer-enrollment": "contract-admission",
+  "versatile-sword-cultivator": "full-time-swordsman",
+  "merry-psycho": "her-merry-obsession",
+  "life-of-a-quack-healer": "how-to-live-as-a-bootleg-healer",
+  "i-ll-change-the-ending-with-education": "i-ll-change-the-ending-through-home-education",
+  "the-villainess-is-everyone-s-favorite": "i-m-a-villain-but-i-m-favored",
+  "i-really-don-t-want-to-remake": "i-really-don-t-want-to-be-reborn",
+  "infinite-decryption-the-strongest-level-0": "the-strongest-level-0-absolute-supremacy-through-analysis-skills",
+  "omniscient-reader": "omniscient-reader-s-viewpoint",
+  "shadows-in-paradise": "shadow-in-paradise",
+  "the-emperor-s-puppy": "the-emperor-s-dog",
+  "why-the-villainess-wields-the-sword": "the-reason-why-that-villainess-picked-up-a-sword"
  },
  "note": "Manual canonical-id corrections. Map a normalized title slug (or 'slug|author-slug') to the canonical id it should use, e.g. {\"my-title\": \"my-title-2\"}. Used when the automatic merge puts two different titles under one id, or splits one title into two. The runner consults aliases before assigning a new id."
 }
