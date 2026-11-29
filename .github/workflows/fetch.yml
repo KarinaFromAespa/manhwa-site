@@ -50,6 +50,15 @@ jobs:
 
   merge:
     needs: fetch
+    # A single shard can be killed by the GitHub runner itself
+    # ("The runner has received a shutdown signal" — shard 0 died
+    # this way on 4 straight runs from 2026-11-29 04:00 UTC, with
+    # no code change and no fetcher error). A dead shard must not
+    # block the merge: merge_shards.py already skips a shard with
+    # no manifest, and the base catalog keeps the missing shard's
+    # titles (they just don't get updated this run). Run on success
+    # or failure, but not when the run itself was cancelled.
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out
