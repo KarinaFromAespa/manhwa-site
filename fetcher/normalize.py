@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 ADULT_GENRES = {
     "adult", "mature", "smut", "erotica", "hentai",
     "porn", "pornographic", "sex",
+    "bl", "bdsm", "boys love",
 }
 
 

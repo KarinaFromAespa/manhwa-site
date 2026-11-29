@@ -55,27 +55,51 @@ class Catalog
     /** Genre names that denote adult/mature content. Adult titles
      *  have their own 18+ section now, so these are never offered
      *  as filter options. Matched case-insensitively. */
-    private const ADULT_GENRES = ['adult', 'mature', 'smut', 'uncensored', 'hentai'];
+    private const ADULT_GENRES = ['adult', 'mature', 'smut', 'uncensored', 'hentai', 'bl', 'bdsm', 'boys love'];
 
     /** Genres present in the catalog, with title counts, most
      *  used first. Used for the genre filter on the browse page.
      *  Adult-coded genres are excluded: adult titles live in the
-     *  18+ section, not in the genre filter. */
-    public static function genres(): array
+     *  18+ section, not in the genre filter.
+     *  Counts are for the current section only: $adultOnly false
+     *  counts non-adult titles, true counts adult titles, null
+     *  counts everything. The browse grid is filtered by the
+     *  adult flag before counting, so the dropdown must be too —
+     *  otherwise it shows e.g. Action (685) while the grid holds
+     *  the 618 non-adult Action titles (the other 67 are adult). */
+    public static function genres(?bool $adultOnly = null): array
     {
         $counts = [];
+        $spellings = [];
         foreach (self::titles() as $t) {
+            if ($adultOnly !== null && !empty($t['adult']) !== $adultOnly) {
+                continue;
+            }
             foreach ($t['genres'] ?? [] as $g) {
                 $g = trim((string) $g);
                 if ($g === '' || in_array(mb_strtolower($g), self::ADULT_GENRES, true)) {
                     continue;
                 }
-                $counts[$g] = ($counts[$g] ?? 0) + 1;
+                // One row per genre, not per spelling: sources write
+                // the same genre as 'Demons', 'demons', 'Manhwa',
+                // 'manhwa' — group by lowercase and show the most
+                // common spelling, so the counts are per genre.
+                $key = mb_strtolower($g);
+                $counts[$key] = ($counts[$key] ?? 0) + 1;
+                $spellings[$key][$g] = ($spellings[$key][$g] ?? 0) + 1;
             }
         }
         $list = [];
-        foreach ($counts as $name => $count) {
-            $list[] = ['name' => $name, 'count' => $count];
+        foreach ($counts as $key => $count) {
+            $best = $key;
+            $bestN = 0;
+            foreach ($spellings[$key] as $spelling => $n) {
+                if ($n > $bestN) {
+                    $best = $spelling;
+                    $bestN = $n;
+                }
+            }
+            $list[] = ['name' => $best, 'count' => $count];
         }
         usort($list, static function ($a, $b) {
             return strcasecmp($a['name'], $b['name']);
@@ -84,14 +108,15 @@ class Catalog
     }
 
     /** Canonical genre name for a requested value (case-insensitive),
-     *  or '' when it is not a genre in the catalog. */
-    public static function canonicalGenre(string $genre): string
+     *  or '' when it is not a genre in the catalog. $adultOnly
+     *  limits the match to the current section, like genres(). */
+    public static function canonicalGenre(string $genre, ?bool $adultOnly = null): string
     {
         $want = mb_strtolower(trim($genre));
         if ($want === '') {
             return '';
         }
-        foreach (self::genres() as $g) {
+        foreach (self::genres($adultOnly) as $g) {
             if (mb_strtolower($g['name']) === $want) {
                 return $g['name'];
             }
