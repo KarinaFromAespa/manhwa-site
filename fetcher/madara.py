@@ -754,6 +754,14 @@ def complete_chapter_list(chapters):
     import math
 
     top = int(math.floor(max_num))
+    # A bogus huge max chapter number (a misparsed chapter/date on
+    # a source) would synthesize 1..top chapter dicts and explode
+    # memory — shard 0 died this way on manhwatop 2026-11-29, the
+    # fetcher ballooning past 500 MB. No real series runs past
+    # ~2000 chapters, so above 10000 it is a parse artifact: keep
+    # only the fetched chapters.
+    if top > 10000:
+        return chapters
     out = list(chapters)
     for n in range(1, top + 1):
         key = str(n)
