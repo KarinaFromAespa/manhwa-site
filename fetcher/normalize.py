@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 # registry-flagged adult. Adult titles are kept and tagged, never
 # filtered out.
 ADULT_GENRES = {
-    "adult", "mature", "smut", "erotica", "hentai",
+    "adult", "smut", "erotica", "hentai",
     "porn", "pornographic", "sex",
     "bl", "bdsm", "boys love", "yaoi",
 }
