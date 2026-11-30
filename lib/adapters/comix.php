@@ -20,6 +20,13 @@ class ComixAdapter extends BaseAdapter
         parent::__construct($source);
         global $SERVICE_URL, $SERVICE_TOKEN;
         $this->serviceUrl = rtrim((string) $SERVICE_URL, '/');
+        // The service token is a bearer credential: it must never
+        // travel over plain http. Refuse a non-https service URL
+        // outright, so a misconfigured CX_SERVICE_URL cannot leak
+        // the token in cleartext.
+        if ($this->serviceUrl !== '' && !str_starts_with($this->serviceUrl, 'https://')) {
+            $this->serviceUrl = '';
+        }
         $this->serviceToken = (string) $SERVICE_TOKEN;
     }
 

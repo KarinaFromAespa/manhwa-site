@@ -1,9 +1,19 @@
 <?php
-// Diagnostics. Shows configuration state, catalog state, and the
-// result of one direct request. Secret values and source names are
-// never displayed.
+// Diagnostics. Gated behind a key: CX_DIAG_KEY (env var) or
+// $DIAG_KEY (config.local.php, git-ignored). With no key
+// configured the page is unreachable; with one, ?key= must match
+// (hash_equals, so the comparison is timing-safe). The page
+// reveals configuration state, so it is not public. Secret values
+// and source names are never displayed.
 require_once __DIR__ . '/lib/client.php';
 require_once __DIR__ . '/lib/layout.php';
+
+$diagKey = getenv('CX_DIAG_KEY') ?: ($DIAG_KEY ?? '');
+$givenKey = $_GET['key'] ?? '';
+if ($diagKey === '' || !is_string($givenKey) || !hash_equals($diagKey, $givenKey)) {
+    http_response_code(404);
+    exit;
+}
 
 $client = new SiteClient();
 $cacheWritable = is_dir($CACHE_DIR) ? is_writable($CACHE_DIR) : @mkdir($CACHE_DIR, 0755, true);
@@ -17,7 +27,7 @@ echo '<h1>Status</h1>';
 echo '<table class="status-table">';
 echo '<tr><th>PHP version</th><td>' . h(PHP_VERSION) . '</td></tr>';
 echo '<tr><th>cURL available</th><td>' . (function_exists('curl_init') ? 'Yes' : 'No') . '</td></tr>';
-echo '<tr><th>Cache directory</th><td>' . h($CACHE_DIR) . ' — ' . ($cacheWritable ? 'writable' : 'NOT writable') . '</td></tr>';
+echo '<tr><th>Cache directory</th><td>' . ($cacheWritable ? 'Writable' : 'NOT writable') . '</td></tr>';
 echo '<tr><th>Cache TTL</th><td>' . h((string) $CACHE_TTL) . ' seconds</td></tr>';
 echo '<tr><th>Fetch service</th><td>' . ($client->serviceConfigured() ? 'Configured (URL set)' : 'Not configured — direct mode') . '</td></tr>';
 echo '<tr><th>Catalog</th><td>';

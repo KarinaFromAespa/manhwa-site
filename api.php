@@ -11,6 +11,50 @@
 require_once __DIR__ . '/lib/client.php';
 
 header('Content-Type: application/json; charset=utf-8');
+sendSecurityHeaders();
+
+// Simple per-IP rate limit, fail-open (if the state cannot be
+// written, the request is allowed). 600 requests per 10 minutes
+// per IP: generous for normal use, enough to stop a client
+// hammering the live fallback and getting the server's IP banned
+// by a source. State lives in the cache dir, one small file per
+// IP, and stale files are swept out opportunistically.
+function apiRateLimited(): bool
+{
+    global $CACHE_DIR;
+    $dir = rtrim((string) $CACHE_DIR, '/') . '/api-rate';
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+        return false;
+    }
+    if (mt_rand(1, 100) === 1) {
+        $cutoff = time() - 600;
+        foreach (glob($dir . '/*.json') ?: [] as $f) {
+            if (@filemtime($f) < $cutoff) {
+                @unlink($f);
+            }
+        }
+    }
+    $file = $dir . '/' . md5($_SERVER['REMOTE_ADDR'] ?? '') . '.json';
+    $now = time();
+    $state = ['start' => $now, 'count' => 0];
+    $raw = @file_get_contents($file);
+    $parsed = $raw !== false ? json_decode($raw, true) : null;
+    if (is_array($parsed) && isset($parsed['start'], $parsed['count'])) {
+        $state = $parsed;
+    }
+    if ($now - (int) $state['start'] >= 600) {
+        $state = ['start' => $now, 'count' => 0];
+    }
+    $state['count'] = (int) $state['count'] + 1;
+    @file_put_contents($file, json_encode($state), LOCK_EX);
+    return $state['count'] > 600;
+}
+
+if (apiRateLimited()) {
+    http_response_code(429);
+    echo json_encode(['ok' => false, 'error' => ['kind' => 'rate_limited', 'message' => 'Too many requests. Try again in a few minutes.']]);
+    exit;
+}
 
 $client = new SiteClient();
 $action = $_GET['action'] ?? '';
@@ -21,8 +65,11 @@ $valid = SiteClient::validSlug($slug) && ($chapterId === '' || SiteClient::valid
 
 switch ($action) {
     case 'list':
+        // Clamped to 50 (the live adapter's own cap): an unbounded
+        // limit would dump the whole catalog in one response.
+        $limit = min(max(1, (int) ($_GET['limit'] ?? 24)), 50);
         $res = $client->listTitles(
-            (int) ($_GET['limit'] ?? 24),
+            $limit,
             (int) ($_GET['page'] ?? 1),
             trim($_GET['q'] ?? '')
         );

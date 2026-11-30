@@ -1,8 +1,16 @@
 <?php
 // Unlock cookies (mhcl_unlocked) live in the visitor's session,
 // keyed by chapter URL, so a chapter they unlocked stays open
-// while they read. Start the session before any output.
+// while they read. Start the session before any output. The
+// session cookie is HttpOnly, SameSite=Lax, and Secure when the
+// site is served over https — never leave the flags to the host's
+// php.ini defaults.
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_set_cookie_params([
+        'httponly' => true,
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'samesite' => 'Lax',
+    ]);
     session_start();
 }
 require_once __DIR__ . '/lib/client.php';
@@ -29,27 +37,37 @@ $client = new SiteClient();
 // Unlock submission: the visitor solved the source's password
 // question for a locked chapter. Re-derive the lock (fresh
 // question + token), post their answer, and on success go back
-// to the chapter, which now opens with the unlock cookie.
+// to the chapter, which now opens with the unlock cookie. The form
+// carries a CSRF token (one per session, stored server-side), so a
+// page on another site cannot submit an unlock on the visitor's
+// behalf.
+if (!isset($_SESSION['unlock_csrf']) || !is_string($_SESSION['unlock_csrf'])) {
+    $_SESSION['unlock_csrf'] = bin2hex(random_bytes(32));
+}
 $unlockError = null;
 $unlockLock = null;
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'unlock') {
-    $password = (string) ($_POST['password'] ?? '');
-    $again = $client->getChapter($slug, $chapterId, $copy, $scan);
-    if ($again['ok']) {
-        header('Location: read.php?slug=' . rawurlencode($slug) . '&chapter=' . rawurlencode($chapterId) . ($scanlatorMode ? '&scan=' . rawurlencode($scanParam) : '') . ($copy > 0 ? '&copy=' . $copy : ''));
-        exit;
-    }
-    $err = $again['error'] ?? [];
-    if (($err['kind'] ?? '') === 'locked' && isset($err['lock']['url'], $err['source'])) {
-        $unlocked = $client->unlockChapter((string) $err['source'], (string) $err['lock']['url'], $password);
-        if ($unlocked['ok']) {
+    if (!hash_equals((string) $_SESSION['unlock_csrf'], (string) ($_POST['csrf'] ?? ''))) {
+        $unlockError = ['kind' => 'csrf', 'message' => 'The unlock form expired. Please try again.'];
+    } else {
+        $password = (string) ($_POST['password'] ?? '');
+        $again = $client->getChapter($slug, $chapterId, $copy, $scan);
+        if ($again['ok']) {
             header('Location: read.php?slug=' . rawurlencode($slug) . '&chapter=' . rawurlencode($chapterId) . ($scanlatorMode ? '&scan=' . rawurlencode($scanParam) : '') . ($copy > 0 ? '&copy=' . $copy : ''));
             exit;
         }
-        $unlockError = $unlocked['error'] ?? null;
-        $unlockLock = $unlockError['lock'] ?? ($err['lock'] ?? null);
-    } else {
-        $unlockError = $err;
+        $err = $again['error'] ?? [];
+        if (($err['kind'] ?? '') === 'locked' && isset($err['lock']['url'], $err['source'])) {
+            $unlocked = $client->unlockChapter((string) $err['source'], (string) $err['lock']['url'], $password);
+            if ($unlocked['ok']) {
+                header('Location: read.php?slug=' . rawurlencode($slug) . '&chapter=' . rawurlencode($chapterId) . ($scanlatorMode ? '&scan=' . rawurlencode($scanParam) : '') . ($copy > 0 ? '&copy=' . $copy : ''));
+                exit;
+            }
+            $unlockError = $unlocked['error'] ?? null;
+            $unlockLock = $unlockError['lock'] ?? ($err['lock'] ?? null);
+        } else {
+            $unlockError = $err;
+        }
     }
 }
 
@@ -82,6 +100,7 @@ if (!$chapter['ok']) {
             . ($scanlatorMode ? '&amp;scan=' . rawurlencode($scanParam) : '')
             . ($copy > 0 ? '&amp;copy=' . $copy : '') . '">'
             . '<input type="hidden" name="action" value="unlock">'
+            . '<input type="hidden" name="csrf" value="' . h((string) $_SESSION['unlock_csrf']) . '">'
             . '<label for="unlock-password">Password</label>'
             . '<input type="text" id="unlock-password" name="password" required autocomplete="off" inputmode="numeric" placeholder="Enter password">'
             . '<button type="submit">Unlock</button>'

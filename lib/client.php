@@ -335,9 +335,17 @@ class SiteClient
         // The unlock cookie is also kept in the visitor's browser
         // (30 days, this chapter only), so the unlock survives even
         // when the server-side session does not persist. Only the
-        // mhcl_unlocked value is needed to open the chapter.
+        // mhcl_unlocked value is needed to open the chapter. It is
+        // HttpOnly, SameSite=Lax, and Secure over https, so a script
+        // cannot read it and it is never sent over plain http.
         if (isset($cookies['mhcl_unlocked']) && !headers_sent()) {
-            setcookie(BaseAdapter::unlockCookieName($url), (string) $cookies['mhcl_unlocked'], time() + 30 * 86400, '/');
+            setcookie(BaseAdapter::unlockCookieName($url), (string) $cookies['mhcl_unlocked'], [
+                'expires' => time() + 30 * 86400,
+                'path' => '/',
+                'httponly' => true,
+                'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+                'samesite' => 'Lax',
+            ]);
         }
         return $res;
     }

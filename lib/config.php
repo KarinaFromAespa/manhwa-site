@@ -19,6 +19,22 @@ function h(string $s): string
     return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 }
 
+// Security headers, sent on every page (and on img.php and api.php,
+// which send their own). No CSP yet: the pages use inline <script>
+// blocks and inline event handlers, so a script-src restriction
+// would break them — that needs the inline scripts moved out first.
+// These three plus HSTS are safe as-is.
+function sendSecurityHeaders(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    header('X-Frame-Options: SAMEORIGIN');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: no-referrer');
+    header('Strict-Transport-Security: max-age=31536000');
+}
+
 $localOverride = __DIR__ . '/config.local.php';
 if (is_file($localOverride)) {
     require $localOverride;

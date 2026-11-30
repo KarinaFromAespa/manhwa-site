@@ -12,6 +12,7 @@
 // the pages that link the images). The proxy tries each mapped origin
 // in order, then no Referer, until one returns a real image.
 require_once __DIR__ . '/lib/config.php';
+sendSecurityHeaders();
 
 function imageHostsAllowed(): array
 {
@@ -77,27 +78,122 @@ function imageReferers(): array
     return $map;
 }
 
-$url = $_GET['u'] ?? '';
-$parts = parse_url($url);
-$host = strtolower((string) ($parts['host'] ?? ''));
-$allowed = imageHostsAllowed();
-$hostOk = in_array($host, $allowed, true);
-if (!$hostOk) {
-    // A source's own subdomains (its image CDNs) are allowed too.
+// Is this image URL allowed to be fetched? https only, and the host
+// must be on the allowlist (or a subdomain of one). Used for the
+// requested URL and again for every redirect target (see fetchImage):
+// a redirect is never allowed to carry the request to another host.
+function imageUrlAllowed(string $url): bool
+{
+    $parts = parse_url($url);
+    if ($parts === false) {
+        return false;
+    }
+    $host = strtolower((string) ($parts['host'] ?? ''));
+    if (($parts['scheme'] ?? '') !== 'https' || $host === '' || !isset($parts['path'])) {
+        return false;
+    }
+    $allowed = imageHostsAllowed();
+    if (in_array($host, $allowed, true)) {
+        return true;
+    }
     foreach ($allowed as $base) {
         if (str_ends_with($host, '.' . $base)) {
-            $hostOk = true;
-            break;
+            return true;
         }
     }
+    return false;
 }
-if (
-    $url === '' || $parts === false
-    || ($parts['scheme'] ?? '') !== 'https'
-    || $host === ''
-    || !$hostOk
-    || !isset($parts['path'])
-) {
+
+// Fetch one image URL, following redirects manually (up to 5). Each
+// redirect target is re-checked against the allowlist before it is
+// fetched — curl's FOLLOWLOCATION would follow a redirect to any
+// host, including an internal address, with no re-check. Returns
+// ['body' => ..., 'mime' => ...] on a 200 with an image MIME, or
+// false. $referer is sent on every request in the chain.
+// A MIME type safe to send in a Content-Type header: image/* only,
+// strict characters, no parameters or newlines. The value comes from
+// a remote server's Content-Type (or the cached .meta file), so it is
+// validated before it is ever used in a header.
+function validImageMime(string $mime): string
+{
+    $mime = strtolower(trim($mime));
+    if (preg_match('/^image\/[a-z0-9][a-z0-9.+-]*$/', $mime)) {
+        return $mime;
+    }
+    return '';
+}
+
+function fetchImage(string $url, ?string $referer): array|false
+{
+    $current = $url;
+    for ($hop = 0; $hop <= 5; $hop++) {
+        if (!imageUrlAllowed($current)) {
+            return false;
+        }
+        $ch = curl_init($current);
+        $opts = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HEADER => true,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        ];
+        if ($referer !== null) {
+            $opts[CURLOPT_REFERER] = $referer;
+        }
+        curl_setopt_array($ch, $opts);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        curl_close($ch);
+        if ($raw === false) {
+            return false;
+        }
+        $headers = substr((string) $raw, 0, $headerSize);
+        $body = substr((string) $raw, $headerSize);
+        if ($code >= 300 && $code < 400) {
+            if (!preg_match('/^Location:\s*(\S+)/mi', $headers, $m)) {
+                return false;
+            }
+            $next = trim($m[1]);
+            // Resolve a relative Location against the current URL.
+            if (!str_starts_with($next, 'http://') && !str_starts_with($next, 'https://')) {
+                if (str_starts_with($next, '//')) {
+                    $next = 'https:' . $next;
+                } elseif (str_starts_with($next, '/')) {
+                    $p = parse_url($current);
+                    $next = ($p['scheme'] ?? 'https') . '://' . ($p['host'] ?? '') . $next;
+                } else {
+                    $next = rtrim($current, '/') . '/' . $next;
+                }
+            }
+            $current = $next;
+            continue;
+        }
+        if ($code !== 200) {
+            return false;
+        }
+        // MIME from the response headers, falling back to sniffing
+        // the body. Only an image is accepted.
+        $mime = '';
+        if (preg_match('/^Content-Type:\s*([^;\r\n]+)/mi', $headers, $m)) {
+            $mime = strtolower(trim($m[1]));
+        }
+        if (!str_starts_with($mime, 'image/')) {
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $mime = $finfo->buffer($body) ?: '';
+        }
+        $mime = validImageMime($mime);
+        if ($mime === '') {
+            return false;
+        }
+        return ['body' => $body, 'mime' => $mime];
+    }
+    return false;
+}
+
+$url = $_GET['u'] ?? '';
+if ($url === '' || !imageUrlAllowed($url)) {
     http_response_code(400);
     header('Content-Type: text/plain; charset=utf-8');
     echo 'Invalid image URL.';
@@ -110,7 +206,7 @@ $metaFile = $cacheFile . '.meta';
 
 // Serve from cache when fresh.
 if (is_file($cacheFile) && is_file($metaFile) && filemtime($cacheFile) > time() - $IMG_CACHE_TTL) {
-    $mime = trim((string) @file_get_contents($metaFile));
+    $mime = validImageMime(trim((string) @file_get_contents($metaFile)));
     if ($mime !== '') {
         header('Content-Type: ' . $mime);
         header('Cache-Control: public, max-age=86400');
@@ -123,41 +219,20 @@ if (is_file($cacheFile) && is_file($metaFile) && filemtime($cacheFile) > time() 
 // A CDN that hotlink-protects answers 403 to the wrong (or missing)
 // Referer and 200 to the right one; the first success wins and is
 // cached, so the retries are paid once per image at most.
+$host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?? ''));
 $candidates = imageReferers()[ $host ] ?? [];
 $candidates[] = null;
 $body = false;
 $code = 0;
 $mime = '';
 foreach ($candidates as $referer) {
-    $ch = curl_init($url);
-    $opts = [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 15,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_MAXREDIRS => 5,
-        CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    ];
-    if ($referer !== null) {
-        $opts[CURLOPT_REFERER] = $referer;
-    }
-    curl_setopt_array($ch, $opts);
-    $attempt = curl_exec($ch);
-    $attemptCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    $attemptMime = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
-    curl_close($ch);
-    if ($attempt === false || $attemptCode !== 200) {
+    $got = fetchImage($url, $referer);
+    if ($got === false) {
         continue;
     }
-    if (!str_starts_with($attemptMime, 'image/')) {
-        $finfo = new finfo(FILEINFO_MIME_TYPE);
-        $attemptMime = $finfo->buffer($attempt) ?: '';
-        if (!str_starts_with($attemptMime, 'image/')) {
-            continue;
-        }
-    }
-    $body = $attempt;
-    $code = $attemptCode;
-    $mime = $attemptMime;
+    $body = $got['body'];
+    $code = 200;
+    $mime = $got['mime'];
     break;
 }
 

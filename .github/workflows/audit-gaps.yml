@@ -15,9 +15,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
+
+      - name: Write FTP credentials (netrc)
+        env:
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          # The FTP password must never appear on a curl command line
+          # (it would be visible in the process list). Write it once
+          # to a mode-600 netrc file; every curl below uses it via
+          # --netrc-file. The runner is ephemeral, so the file dies
+          # with the job. Skipped (with a warning) when the secret
+          # is not set, so fetch jobs can still run without FTP.
+          if [ -z "$FTP_PASS" ]; then
+            echo "FTP_PASSWORD secret not set, skipping FTP setup"
+            exit 0
+          fi
+          printf 'machine ftpupload.net login %s password %s\n' "$FTP_USER" "$FTP_PASS" > ~/.netrc
+          chmod 600 ~/.netrc
 
       - name: Download base catalog from live site (FTP)
         env:
@@ -25,7 +43,7 @@ jobs:
           FTP_PASS: ${{ secrets.FTP_PASSWORD }}
         run: |
           mkdir -p data/titles fetcher
-          curl -s --max-time 60 -u "$FTP_USER:$FTP_PASS" -o data/catalog.json "ftp://ftpupload.net/htdocs/data/catalog.json" || echo "WARN: no catalog.json on server"
+          curl -s --max-time 60 --netrc-file ~/.netrc -o data/catalog.json "ftp://ftpupload.net/htdocs/data/catalog.json" || echo "WARN: no catalog.json on server"
           python3 - <<'EOF'
           import json
           from pathlib import Path
@@ -39,7 +57,7 @@ jobs:
           print(f"base catalog has {len(ids)} titles")
           EOF
           if [ -s /tmp/title_ids.txt ]; then
-            cat /tmp/title_ids.txt | xargs -P 4 -I{} curl -s --max-time 60 -u "$FTP_USER:$FTP_PASS" -o "{}" "ftp://ftpupload.net/htdocs/{}" || true
+            cat /tmp/title_ids.txt | xargs -P 4 -I{} curl -s --max-time 60 --netrc-file ~/.netrc -o "{}" "ftp://ftpupload.net/htdocs/{}" || true
           fi
           echo "download done: $(ls data/titles/*.json 2>/dev/null | wc -l) title files"
 
@@ -47,7 +65,7 @@ jobs:
         run: python3 fetcher/audit_gaps.py --root . --out audit-gaps.md
 
       - name: Upload report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: audit-gaps
           path: |

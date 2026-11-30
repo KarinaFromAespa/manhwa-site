@@ -43,46 +43,86 @@ abstract class BaseAdapter implements SourceAdapter
     // for POST. $cookies are sent as a Cookie header. Set-Cookie
     // values from every response (including redirects) are merged,
     // later ones winning, so the caller can keep a session.
+    // Redirects are followed manually (up to 5) and only when the
+    // target stays on the same host over https. curl's
+    // FOLLOWLOCATION would follow a redirect from a source site to
+    // any host, including an internal address, with no re-check.
+    // A redirect to another host (or to plain http) stops the chain
+    // and is returned as-is, with the target in 'location'.
     protected function httpRequest(string $url, ?array $post = null, array $cookies = [], ?string $referer = null, int $timeout = 15, bool $follow = true): array
     {
-        $ch = curl_init($url);
-        $headers = ['Accept: text/html,application/json;q=0.9,*/*;q=0.8'];
-        if ($cookies !== []) {
-            $pairs = [];
-            foreach ($cookies as $name => $value) {
-                $pairs[] = $name . '=' . $value;
+        $current = $url;
+        $originHost = strtolower((string) (parse_url($url, PHP_URL_HOST) ?? ''));
+        $allCookies = $cookies;
+        $methodPost = $post;
+        for ($hop = 0; $hop <= 5; $hop++) {
+            $ch = curl_init($current);
+            $headers = ['Accept: text/html,application/json;q=0.9,*/*;q=0.8'];
+            if ($allCookies !== []) {
+                $pairs = [];
+                foreach ($allCookies as $name => $value) {
+                    $pairs[] = $name . '=' . $value;
+                }
+                $headers[] = 'Cookie: ' . implode('; ', $pairs);
             }
-            $headers[] = 'Cookie: ' . implode('; ', $pairs);
+            $opts = [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_HEADER => true,
+            ];
+            if ($methodPost !== null) {
+                $opts[CURLOPT_POST] = true;
+                $opts[CURLOPT_POSTFIELDS] = http_build_query($methodPost);
+            }
+            if ($referer !== null) {
+                $opts[CURLOPT_REFERER] = $referer;
+            }
+            curl_setopt_array($ch, $opts);
+            $raw = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $errno = curl_errno($ch);
+            $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+            curl_close($ch);
+            if ($raw === false || $errno !== 0) {
+                return ['code' => 0, 'body' => '', 'cookies' => [], 'errno' => $errno, 'location' => ''];
+            }
+            $headersRaw = substr((string) $raw, 0, $headerSize);
+            $body = substr((string) $raw, $headerSize);
+            foreach (self::parseSetCookies($headersRaw) as $name => $value) {
+                $allCookies[$name] = $value;
+            }
+            if ($code < 300 || $code >= 400) {
+                return ['code' => $code, 'body' => $body, 'cookies' => $allCookies, 'errno' => 0, 'location' => ''];
+            }
+            if (!preg_match('/^Location:\s*(\S+)/mi', $headersRaw, $m)) {
+                return ['code' => $code, 'body' => $body, 'cookies' => $allCookies, 'errno' => 0, 'location' => ''];
+            }
+            $next = trim($m[1]);
+            if (!str_starts_with($next, 'http://') && !str_starts_with($next, 'https://')) {
+                if (str_starts_with($next, '//')) {
+                    $next = 'https:' . $next;
+                } elseif (str_starts_with($next, '/')) {
+                    $p = parse_url($current);
+                    $next = ($p['scheme'] ?? 'https') . '://' . ($p['host'] ?? '') . $next;
+                } else {
+                    $next = rtrim($current, '/') . '/' . $next;
+                }
+            }
+            $np = parse_url($next);
+            $sameHost = strtolower((string) ($np['host'] ?? '')) === $originHost;
+            if (!$follow || ($np['scheme'] ?? '') !== 'https' || !$sameHost) {
+                return ['code' => $code, 'body' => $body, 'cookies' => $allCookies, 'errno' => 0, 'location' => $next];
+            }
+            // 307/308 keep the method and body; 301/302/303 drop to GET.
+            if ($code !== 307 && $code !== 308) {
+                $methodPost = null;
+            }
+            $current = $next;
         }
-        $opts = [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_FOLLOWLOCATION => $follow,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_HEADER => true,
-        ];
-        if ($post !== null) {
-            $opts[CURLOPT_POST] = true;
-            $opts[CURLOPT_POSTFIELDS] = http_build_query($post);
-        }
-        if ($referer !== null) {
-            $opts[CURLOPT_REFERER] = $referer;
-        }
-        curl_setopt_array($ch, $opts);
-        $raw = curl_exec($ch);
-        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $errno = curl_errno($ch);
-        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-        $location = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-        curl_close($ch);
-        if ($raw === false || $errno !== 0) {
-            return ['code' => 0, 'body' => '', 'cookies' => [], 'errno' => $errno, 'location' => ''];
-        }
-        $headersRaw = substr((string) $raw, 0, $headerSize);
-        $body = substr((string) $raw, $headerSize);
-        return ['code' => $code, 'body' => $body, 'cookies' => self::parseSetCookies($headersRaw), 'errno' => 0, 'location' => $location];
+        return ['code' => 0, 'body' => '', 'cookies' => [], 'errno' => 0, 'location' => ''];
     }
 
     // name => value from Set-Cookie headers. Later values win.

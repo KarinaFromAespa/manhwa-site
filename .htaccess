@@ -1,6 +1,13 @@
 # Block web access to code, data, tooling and docs. The site only
-# serves the top-level PHP pages and assets/. (In .htaccess the
-# pattern is matched without a leading slash.)
+# serves the top-level PHP pages and assets/. NOTE: this
+# RedirectMatch does NOT work on InfinityFree (verified 2026-11-30:
+# /data/catalog.json was still publicly downloadable with this rule
+# in place). The real protection is tools/deny.htaccess, uploaded
+# into each of lib/, cache/, data/, tools/ and docs/ on every
+# deploy — a nested "Require all denied" IS honored by the host.
+# This rule is kept as belt-and-braces for any host that does
+# honor it. (In .htaccess the pattern is matched without a
+# leading slash.)
 RedirectMatch 403 ^(lib|cache|data|tools|docs)/.*$
 
 # Keep directory listings off.

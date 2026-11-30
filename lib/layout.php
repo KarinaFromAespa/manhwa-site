@@ -3,6 +3,7 @@
 // here names a source site.
 function pageHead(string $title, array $genres = [], string $genre = '', bool $adultOnly = false): void
 {
+    sendSecurityHeaders();
     global $SITE_NAME;
     $full = $title !== '' ? $title . ' — ' . $SITE_NAME : $SITE_NAME;
     $cssVer = @filemtime(__DIR__ . '/../assets/style.css');

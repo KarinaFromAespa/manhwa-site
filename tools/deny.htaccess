@@ -1,0 +1,7 @@
+# Deny all direct web access to this directory.
+# The root .htaccess RedirectMatch does not work on InfinityFree
+# (the host ignores it), so each protected directory carries its
+# own .htaccess with this rule instead. PHP still reads these
+# directories from disk (file_get_contents / require), and FTP
+# uploads still work — this only blocks HTTP requests.
+Require all denied
